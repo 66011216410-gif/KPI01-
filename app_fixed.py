@@ -200,15 +200,15 @@ def metrics(df):
     else:
         q_values=pd.Series('',index=df.index)
     def db_type(v):
-        z=re.sub(r'\\s+',' ',clean(v)).upper()
-        if re.search(r'WEB\\s*OF\\s*SCIENCE|\\bWOS\\b|ISI\\s*WEB',z): return 'WOS'
+        z=re.sub(r'\s+',' ',clean(v)).upper()
+        if re.search(r'WEB\s*OF\s*SCIENCE|\bWOS\b|ISI\s*WEB',z): return 'WOS'
         if 'SCOPUS' in z: return 'SCOPUS'
         return ''
     db_series=base_values.map(db_type)
     def quartile(db,q):
         # ต้องพบ Q1/Q2 จากคอลัมน์ฐานข้อมูลหรือคอลัมน์ผลงาน Q1-Q2
         value=(clean(db)+' '+clean(q)).upper()
-        m=re.search(r'(?<![A-Z0-9])Q\\s*([12])(?![0-9])',value)
+        m=re.search(r'(?<![A-Z0-9])Q\s*([12])(?![0-9])',value)
         return 'Q'+m.group(1) if m else ''
     q_series=pd.Series([quartile(db,q) for db,q in zip(base_values,q_values)],index=df.index)
     ids=df['__รหัส'].map(clean) if '__รหัส' in df.columns else pd.Series('',index=df.index)
