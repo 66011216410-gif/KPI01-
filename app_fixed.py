@@ -89,16 +89,23 @@ def prepare_sheet(df,sheet_name,file_name=''):
         elif p and p in program_group:g=program_group[p]
         canonical.append(g)
     out['__ระดับ']=level;out['__กลุ่ม']=canonical;out['__คณะ']=faculty.map(clean);out['__สาขา']=program.map(clean)
-    # ใช้คอลัมน์ฐานข้อมูลแยกประเภท Scopus/WoS และค้นหา Q1/Q2 จากทุกคอลัมน์ในแถวเดียวกัน
-    # รองรับกรณีที่ชื่อฐานข้อมูลกับค่า Q อยู่คนละคอลัมน์ โดยไม่แก้ข้อมูลต้นฉบับ
-    row_context = out.fillna('').astype(str).agg(' '.join, axis=1)
-    out['__Q'] = [norm_q(db, ctx) for db, ctx in zip(out[base_col], row_context)]
+    # แยกประเภทฐานข้อมูลจากคอลัมน์ฐานข้อมูล และอ่าน Q1/Q2 จากข้อความฐานข้อมูล
+    # หากช่องฐานข้อมูลไม่มี Q ให้ใช้คอลัมน์ผลงาน Q1-Q2 เป็นแหล่งสำรอง
     def database_type(v):
-        z=clean(v).upper()
+        z=re.sub(r'\s+',' ',clean(v)).upper()
         if re.search(r'WEB\s*OF\s*SCIENCE|\bWOS\b|ISI\s*WEB',z): return 'WOS'
         if 'SCOPUS' in z: return 'SCOPUS'
         return ''
+    def extract_quartile(db_value, q_value=''):
+        db_kind=database_type(db_value)
+        if not db_kind:
+            return ''
+        text=(clean(db_value)+' '+clean(q_value)).upper()
+        m=re.search(r'(?<![A-Z0-9])Q\s*([1-2])(?![0-9])',text)
+        return 'Q'+m.group(1) if m else ''
     out['__ฐานข้อมูลประเภท']=out[base_col].map(database_type)
+    q_source=out[q_tier_col] if q_tier_col else pd.Series('',index=out.index)
+    out['__Q']=[extract_quartile(db,qv) for db,qv in zip(out[base_col],q_source)]
     out['__ระบบ']=out[system_col].map(norm_system);out['__รหัส']=out[student_col].map(clean) if student_col else '';out['__ลำดับ']=range(len(out))
     # สร้างรหัสผลงานเพื่อป้องกันการนับรายการเดียวซ้ำข้ามแถว/ชีต/ไฟล์
     def key_text(v):return re.sub(r'\s+',' ',clean(v)).strip().casefold()
@@ -403,7 +410,10 @@ if run_clicked:
                 st.info(f"พบผลงาน Scopus และ Web of Science Q1-Q2 ที่ไม่ซ้ำภายในแต่ละฐานข้อมูล {int((qmask & ~duplicate_q).sum()):,} รายการ จากข้อมูลที่เข้าเกณฑ์ {int(qmask.sum()):,} แถว")
                 _wos_rows = data['__ฐานข้อมูลประเภท'].eq('WOS')
                 _scopus_rows = data['__ฐานข้อมูลประเภท'].eq('SCOPUS')
-                st.caption(f"ตรวจพบแถว Web of Science: {int(_wos_rows.sum()):,} แถว (Q1/Q2: {int((_wos_rows & data['__Q'].isin(['Q1','Q2'])).sum()):,}) | Scopus: {int(_scopus_rows.sum()):,} แถว (Q1/Q2: {int((_scopus_rows & data['__Q'].isin(['Q1','Q2'])).sum()):,})")
+                _wos_q1_ids=data.loc[_wos_rows & data['__Q_นับ'].eq('Q1'),'__รหัส'].map(clean)
+                _wos_q2_ids=data.loc[_wos_rows & data['__Q_นับ'].eq('Q2'),'__รหัส'].map(clean)
+                st.caption(f"ตรวจพบ Web of Science: {int(_wos_rows.sum()):,} แถว | Q1 {int(_wos_q1_ids[_wos_q1_ids.ne('')].nunique()):,} คน | Q2 {int(_wos_q2_ids[_wos_q2_ids.ne('')].nunique()):,} คน")
+                st.caption(f"ตรวจพบ Scopus: {int(_scopus_rows.sum()):,} แถว (Q1/Q2: {int((_scopus_rows & data['__Q'].isin(['Q1','Q2'])).sum()):,})")
                 st.success(f'อ่านข้อมูลสำเร็จ {len(file_success)} จาก {len(files)} ไฟล์')
                 with st.expander('รายละเอียดไฟล์ที่อ่านสำเร็จ'):
                     for msg in file_success:
