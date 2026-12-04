@@ -107,17 +107,10 @@ def prepare_sheet(df,sheet_name,file_name=''):
     q_source=out[q_tier_col] if q_tier_col else pd.Series('',index=out.index)
     out['__Q']=[extract_quartile(db,qv) for db,qv in zip(out[base_col],q_source)]
     out['__ระบบ']=out[system_col].map(norm_system);out['__รหัส']=out[student_col].map(clean) if student_col else '';out['__ลำดับ']=range(len(out))
-    # สร้างรหัสผลงานเพื่อป้องกันการนับรายการเดียวซ้ำข้ามแถว/ชีต/ไฟล์
+    # ใช้ข้อความเต็มจากคอลัมน์ผลงานตีพิมพ์ตามเกณฑ์เป็นตัวระบุผลงาน
+    # ชื่อบทความเดียวกันแต่ตีพิมพ์คนละวารสารต้องถือเป็นคนละผลงาน
     def key_text(v):return re.sub(r'\s+',' ',clean(v)).strip().casefold()
-    if doi_col:
-        doi=out[doi_col].map(key_text).str.replace(r'^https?://(dx\.)?doi\.org/','',regex=True).str.replace(r'^doi\s*:\s*','',regex=True).str.strip()
-    else:doi=pd.Series('',index=out.index)
-    if title_col:title=out[title_col].map(key_text)
-    else:title=pd.Series('',index=out.index)
-    # ใช้ DOI ก่อน ตามด้วยชื่อผลงาน; หากไม่มีทั้งคู่ใช้ข้อมูลแถวนั้นเป็น fallback
-    row_cols=[c for c in out.columns if not str(c).startswith('__')]
-    fallback=out[row_cols].fillna('').astype(str).apply(lambda row:'|'.join(key_text(v) for v in row),axis=1)
-    out['__ผลงาน_key']=['doi:'+d if d else ('title:'+t if t else 'row:'+f) for d,t,f in zip(doi,title,fallback)]
+    out['__ผลงาน_key']=out[title_col].map(key_text) if title_col else pd.Series('',index=out.index)
     return out[out['__ระดับ'].isin(['ปริญญาโท','ปริญญาเอก'])].copy()
 @st.cache_data(show_spinner=False)
 def read_excel(file_bytes,file_name=''):
@@ -187,18 +180,11 @@ def count_system(df,kind):
     return int(ids[ids!=''].nunique()+int((ids=='').sum()))
 def metrics(df):
     inn=count_system(df,'ในเวลา');out=count_system(df,'นอกเวลา');a=inn+out
-    # คำนวณจากคอลัมน์ต้นฉบับโดยตรง ไม่พึ่ง __Q_นับ หรือผล deduplicate
-    # เพราะต้องนับนิสิตแยกตามฐานข้อมูลและ quartile
-    base_col=find_col(df,BASE)
-    q_col=find_col(df,Q_TIER)
-    if base_col:
-        base_values=df[base_col].map(clean)
-    else:
-        base_values=pd.Series('',index=df.index)
-    if q_col:
-        q_values=df[q_col].map(clean)
-    else:
-        q_values=pd.Series('',index=df.index)
+    # นับจำนวนผลงานไม่ซ้ำ โดยใช้ข้อความเต็มจากคอลัมน์ผลงานตีพิมพ์ตามเกณฑ์
+    base_col=find_col(df,BASE);q_col=find_col(df,Q_TIER);pub_col=find_col(df,PUB_TITLE)
+    base_values=df[base_col].map(clean) if base_col else pd.Series('',index=df.index)
+    q_values=df[q_col].map(clean) if q_col else pd.Series('',index=df.index)
+    pub_values=df[pub_col].map(lambda v: re.sub(r'\s+',' ',clean(v)).strip().casefold()) if pub_col else pd.Series('',index=df.index)
     def db_type(v):
         z=re.sub(r'\s+',' ',clean(v)).upper()
         if re.search(r'WEB\s*OF\s*SCIENCE|\bWOS\b|ISI\s*WEB',z): return 'WOS'
@@ -206,15 +192,13 @@ def metrics(df):
         return ''
     db_series=base_values.map(db_type)
     def quartile(db,q):
-        # ต้องพบ Q1/Q2 จากคอลัมน์ฐานข้อมูลหรือคอลัมน์ผลงาน Q1-Q2
         value=(clean(db)+' '+clean(q)).upper()
         m=re.search(r'(?<![A-Z0-9])Q\s*([12])(?![0-9])',value)
         return 'Q'+m.group(1) if m else ''
     q_series=pd.Series([quartile(db,q) for db,q in zip(base_values,q_values)],index=df.index)
-    ids=df['__รหัส'].map(clean) if '__รหัส' in df.columns else pd.Series('',index=df.index)
     def n(db,q):
-        people=ids[db_series.eq(db)&q_series.eq(q)]
-        return int(people[people.ne('')].nunique())
+        mask=db_series.eq(db)&q_series.eq(q)&pub_values.ne('')
+        return int(pub_values[mask].nunique())
     sq1,sq2,wq1,wq2=n('SCOPUS','Q1'),n('SCOPUS','Q2'),n('WOS','Q1'),n('WOS','Q2')
     total=sq1+sq2+wq1+wq2
     pct=lambda x: round(x*100/a,2) if a else 0
@@ -402,22 +386,9 @@ if run_clicked:
                 st.error('ไม่พบไฟล์ที่มีข้อมูลปริญญาโท/ปริญญาเอกที่ใช้งานได้ กรุณาตรวจสอบไฟล์ที่อัปโหลด')
             else:
                 data = pd.concat(all_frames, ignore_index=True)
-                # รองรับผลลัพธ์จาก cache/ไฟล์เก่าที่อาจยังไม่มีคอลัมน์รหัสผลงาน
-                if '__ผลงาน_key' not in data.columns or data['__ผลงาน_key'].isna().any():
-                    def _key_text(v):
-                        return re.sub(r'\s+', ' ', clean(v)).strip().casefold()
-                    _doi_col = find_col(data, DOI_COL)
-                    _title_col = find_col(data, PUB_TITLE)
-                    _doi = data[_doi_col].map(_key_text).str.replace(r'^https?://(dx\.)?doi\.org/', '', regex=True).str.replace(r'^doi\s*:\s*', '', regex=True).str.strip() if _doi_col else pd.Series('', index=data.index)
-                    _title = data[_title_col].map(_key_text) if _title_col else pd.Series('', index=data.index)
-                    _source_cols = [c for c in data.columns if not str(c).startswith('__')]
-                    _fallback = data[_source_cols].fillna('').astype(str).apply(lambda row: '|'.join(_key_text(v) for v in row), axis=1)
-                    _generated = pd.Series(['doi:' + d if d else ('title:' + t if t else 'row:' + f) for d, t, f in zip(_doi, _title, _fallback)], index=data.index)
-                    if '__ผลงาน_key' not in data.columns:
-                        data['__ผลงาน_key'] = _generated
-                    else:
-                        _missing_key = data['__ผลงาน_key'].isna() | data['__ผลงาน_key'].astype(str).str.strip().eq('')
-                        data.loc[_missing_key, '__ผลงาน_key'] = _generated.loc[_missing_key]
+                # สร้าง key จากข้อความเต็มของคอลัมน์ผลงานตีพิมพ์สำหรับทุกชีตและทุกไฟล์
+                _pub_col = find_col(data, PUB_TITLE)
+                data['__ผลงาน_key'] = data[_pub_col].map(lambda v: re.sub(r'\s+', ' ', clean(v)).strip().casefold()) if _pub_col else ''
                 # ป้องกันผลงานซ้ำภายในฐานข้อมูลเดียวกัน แต่ไม่ตัดรายการของอีกฐานข้อมูลทิ้ง
                 # เพื่อให้ผลงานที่อยู่ทั้ง SCOPUS และ Web of Science ถูกนับในทั้งสองหมวดได้
                 data['__Q_นับ'] = data['__Q']
