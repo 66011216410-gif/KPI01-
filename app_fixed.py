@@ -187,16 +187,34 @@ def count_system(df,kind):
     return int(ids[ids!=''].nunique()+int((ids=='').sum()))
 def metrics(df):
     inn=count_system(df,'ในเวลา');out=count_system(df,'นอกเวลา');a=inn+out
-    q_col=df.get('__Q_นับ',df['__Q'])
-    db_col=df.get('__ฐานข้อมูลประเภท',pd.Series('',index=df.index))
+    # คำนวณจากคอลัมน์ต้นฉบับโดยตรง ไม่พึ่ง __Q_นับ หรือผล deduplicate
+    # เพราะต้องนับนิสิตแยกตามฐานข้อมูลและ quartile
+    base_col=find_col(df,BASE)
+    q_col=find_col(df,Q_TIER)
+    if base_col:
+        base_values=df[base_col].map(clean)
+    else:
+        base_values=pd.Series('',index=df.index)
+    if q_col:
+        q_values=df[q_col].map(clean)
+    else:
+        q_values=pd.Series('',index=df.index)
+    def db_type(v):
+        z=re.sub(r'\\s+',' ',clean(v)).upper()
+        if re.search(r'WEB\\s*OF\\s*SCIENCE|\\bWOS\\b|ISI\\s*WEB',z): return 'WOS'
+        if 'SCOPUS' in z: return 'SCOPUS'
+        return ''
+    db_series=base_values.map(db_type)
+    def quartile(db,q):
+        # ต้องพบ Q1/Q2 จากคอลัมน์ฐานข้อมูลหรือคอลัมน์ผลงาน Q1-Q2
+        value=(clean(db)+' '+clean(q)).upper()
+        m=re.search(r'(?<![A-Z0-9])Q\\s*([12])(?![0-9])',value)
+        return 'Q'+m.group(1) if m else ''
+    q_series=pd.Series([quartile(db,q) for db,q in zip(base_values,q_values)],index=df.index)
+    ids=df['__รหัส'].map(clean) if '__รหัส' in df.columns else pd.Series('',index=df.index)
     def n(db,q):
-        # นับจำนวนคนจากรหัสนิสิตที่ไม่ซ้ำ ไม่ใช่นับจำนวนผลงาน
-        mask=db_col.eq(db)&q_col.eq(q)
-        if '__รหัส' not in df.columns:
-            return 0
-        people=df.loc[mask,'__รหัส'].map(clean)
-        people=people[people.ne('')]
-        return int(people.nunique())
+        people=ids[db_series.eq(db)&q_series.eq(q)]
+        return int(people[people.ne('')].nunique())
     sq1,sq2,wq1,wq2=n('SCOPUS','Q1'),n('SCOPUS','Q2'),n('WOS','Q1'),n('WOS','Q2')
     total=sq1+sq2+wq1+wq2
     pct=lambda x: round(x*100/a,2) if a else 0
@@ -413,6 +431,7 @@ if run_clicked:
                 _wos_q1_ids=data.loc[_wos_rows & data['__Q_นับ'].eq('Q1'),'__รหัส'].map(clean)
                 _wos_q2_ids=data.loc[_wos_rows & data['__Q_นับ'].eq('Q2'),'__รหัส'].map(clean)
                 st.caption(f"ตรวจพบ Web of Science: {int(_wos_rows.sum()):,} แถว | Q1 {int(_wos_q1_ids[_wos_q1_ids.ne('')].nunique()):,} คน | Q2 {int(_wos_q2_ids[_wos_q2_ids.ne('')].nunique()):,} คน")
+                st.caption(f"ยอดรวมที่คำนวณจากคอลัมน์ต้นฉบับ: SCOPUS Q1 {metrics(data)[3]:,} + Q2 {metrics(data)[5]:,} + Web of Science Q1 {metrics(data)[7]:,} + Q2 {metrics(data)[9]:,} = {metrics(data)[11]:,} คน")
                 st.caption(f"ตรวจพบ Scopus: {int(_scopus_rows.sum()):,} แถว (Q1/Q2: {int((_scopus_rows & data['__Q'].isin(['Q1','Q2'])).sum()):,})")
                 st.success(f'อ่านข้อมูลสำเร็จ {len(file_success)} จาก {len(files)} ไฟล์')
                 with st.expander('รายละเอียดไฟล์ที่อ่านสำเร็จ'):
