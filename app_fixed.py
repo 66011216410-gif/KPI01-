@@ -93,7 +93,7 @@ def prepare_sheet(df,sheet_name,file_name=''):
     out['__Q']=out[base_col].map(lambda v: norm_q(v))
     def database_type(v):
         z=clean(v).upper()
-        if re.search(r'WEB\\s*OF\\s*SCIENCE|\\bWOS\\b|ISI\\s*WEB',z): return 'WOS'
+        if re.search(r'WEB\s*OF\s*SCIENCE|\bWOS\b|ISI\s*WEB',z): return 'WOS'
         if 'SCOPUS' in z: return 'SCOPUS'
         return ''
     out['__ฐานข้อมูลประเภท']=out[base_col].map(database_type)
@@ -391,12 +391,14 @@ if run_clicked:
                     else:
                         _missing_key = data['__ผลงาน_key'].isna() | data['__ผลงาน_key'].astype(str).str.strip().eq('')
                         data.loc[_missing_key, '__ผลงาน_key'] = _generated.loc[_missing_key]
-                # ให้แต่ละผลงาน Q1/Q2 ถูกนับเพียงครั้งเดียว แม้ซ้ำข้ามชีตหรือไฟล์
+                # ป้องกันผลงานซ้ำภายในฐานข้อมูลเดียวกัน แต่ไม่ตัดรายการของอีกฐานข้อมูลทิ้ง
+                # เพื่อให้ผลงานที่อยู่ทั้ง SCOPUS และ Web of Science ถูกนับในทั้งสองหมวดได้
                 data['__Q_นับ'] = data['__Q']
                 qmask = data['__Q'].isin(['Q1','Q2'])
-                duplicate_q = qmask & data.loc[qmask, '__ผลงาน_key'].duplicated(keep='first').reindex(data.index, fill_value=False)
+                _dedup_key = data['__ฐานข้อมูลประเภท'].fillna('').astype(str) + '|' + data['__ผลงาน_key'].fillna('').astype(str)
+                duplicate_q = qmask & _dedup_key.loc[qmask].duplicated(keep='first').reindex(data.index, fill_value=False)
                 data.loc[duplicate_q, '__Q_นับ'] = ''
-                st.info(f"พบผลงาน Scopus และ Web of Science Q1-Q2 ที่ไม่ซ้ำ {data.loc[qmask, '__ผลงาน_key'].nunique():,} รายการ จากข้อมูลที่เข้าเกณฑ์ {int(qmask.sum()):,} แถว")
+                st.info(f"พบผลงาน Scopus และ Web of Science Q1-Q2 ที่ไม่ซ้ำภายในแต่ละฐานข้อมูล {int((qmask & ~duplicate_q).sum()):,} รายการ จากข้อมูลที่เข้าเกณฑ์ {int(qmask.sum()):,} แถว")
                 st.success(f'อ่านข้อมูลสำเร็จ {len(file_success)} จาก {len(files)} ไฟล์')
                 with st.expander('รายละเอียดไฟล์ที่อ่านสำเร็จ'):
                     for msg in file_success:
