@@ -89,8 +89,10 @@ def prepare_sheet(df,sheet_name,file_name=''):
         elif p and p in program_group:g=program_group[p]
         canonical.append(g)
     out['__ระดับ']=level;out['__กลุ่ม']=canonical;out['__คณะ']=faculty.map(clean);out['__สาขา']=program.map(clean)
-    # ใช้ข้อมูลเดิมในคอลัมน์ฐานข้อมูลเป็นแหล่งตัดสิน Q1/Q2 โดยไม่แก้ค่าคอลัมน์ต้นฉบับ
-    out['__Q']=out[base_col].map(lambda v: norm_q(v))
+    # ใช้คอลัมน์ฐานข้อมูลแยกประเภท Scopus/WoS และค้นหา Q1/Q2 จากทุกคอลัมน์ในแถวเดียวกัน
+    # รองรับกรณีที่ชื่อฐานข้อมูลกับค่า Q อยู่คนละคอลัมน์ โดยไม่แก้ข้อมูลต้นฉบับ
+    row_context = out.fillna('').astype(str).agg(' '.join, axis=1)
+    out['__Q'] = [norm_q(db, ctx) for db, ctx in zip(out[base_col], row_context)]
     def database_type(v):
         z=clean(v).upper()
         if re.search(r'WEB\s*OF\s*SCIENCE|\bWOS\b|ISI\s*WEB',z): return 'WOS'
@@ -399,6 +401,9 @@ if run_clicked:
                 duplicate_q = qmask & _dedup_key.loc[qmask].duplicated(keep='first').reindex(data.index, fill_value=False)
                 data.loc[duplicate_q, '__Q_นับ'] = ''
                 st.info(f"พบผลงาน Scopus และ Web of Science Q1-Q2 ที่ไม่ซ้ำภายในแต่ละฐานข้อมูล {int((qmask & ~duplicate_q).sum()):,} รายการ จากข้อมูลที่เข้าเกณฑ์ {int(qmask.sum()):,} แถว")
+                _wos_rows = data['__ฐานข้อมูลประเภท'].eq('WOS')
+                _scopus_rows = data['__ฐานข้อมูลประเภท'].eq('SCOPUS')
+                st.caption(f"ตรวจพบแถว Web of Science: {int(_wos_rows.sum()):,} แถว (Q1/Q2: {int((_wos_rows & data['__Q'].isin(['Q1','Q2'])).sum()):,}) | Scopus: {int(_scopus_rows.sum()):,} แถว (Q1/Q2: {int((_scopus_rows & data['__Q'].isin(['Q1','Q2'])).sum()):,})")
                 st.success(f'อ่านข้อมูลสำเร็จ {len(file_success)} จาก {len(files)} ไฟล์')
                 with st.expander('รายละเอียดไฟล์ที่อ่านสำเร็จ'):
                     for msg in file_success:
